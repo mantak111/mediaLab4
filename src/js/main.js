@@ -15,14 +15,25 @@ const FILTERS = {
   grayscale: { type: 'css' },
   invert:    { type: 'css' },
   sepia:     { type: 'css' },
-  canny:     { type: 'canvas', fn: cannyEdge },
+  canny:     { type: 'canvas', fn: (img) => cannyEdge(img, cannyThreshold) },
 };
 
 // --- DOM ---
-const snapshotButton = document.querySelector('button#snapshot');
-const filterSelect   = document.querySelector('select#filter');
+const snapshotButton   = document.querySelector('button#snapshot');
+const filterSelect     = document.querySelector('select#filter');
+const cannyControls    = document.querySelector('#canny-controls');
+const cannySlider      = document.querySelector('#canny-threshold');
+const cannySliderLabel = document.querySelector('#canny-threshold-value');
 const video  = window.video  = document.querySelector('video');
 const canvas = window.canvas = document.querySelector('canvas');
+
+// --- Canny threshold state (0–1, driven by slider) ---
+let cannyThreshold = 0.15;
+
+cannySlider.oninput = function() {
+  cannyThreshold = this.value / 100;
+  cannySliderLabel.textContent = this.value + '%';
+};
 canvas.width  = 480;
 canvas.height = 360;
 
@@ -57,12 +68,14 @@ filterSelect.onchange = function() {
     video.style.display      = 'none';
     canvas.style.display     = 'none';
     liveCanvas.style.display = '';
+    cannyControls.style.display = '';
     startLivePreview(filter.fn);
   } else {
     stopLivePreview();
-    liveCanvas.style.display = 'none';
-    canvas.style.display     = '';
-    video.style.display      = '';
+    liveCanvas.style.display    = 'none';
+    canvas.style.display        = '';
+    video.style.display         = '';
+    cannyControls.style.display = 'none';
     video.className = filterSelect.value;
   }
 };
@@ -87,7 +100,7 @@ function stopLivePreview() {
 }
 
 // --- Canny Edge Detection ---
-function cannyEdge(imageData) {
+function cannyEdge(imageData, threshold = 0.15) {
   const w = imageData.width;
   const h = imageData.height;
   const src = imageData.data;
@@ -155,7 +168,7 @@ function cannyEdge(imageData) {
   // 5. Double threshold
   let maxMag = 0;
   for (let i = 0; i < nms.length; i++) if (nms[i] > maxMag) maxMag = nms[i];
-  const highThresh = maxMag * 0.15;
+  const highThresh = maxMag * threshold;
   const lowThresh  = highThresh * 0.5;
   const STRONG = 255, WEAK = 75;
   const thresh = new Uint8Array(w * h);

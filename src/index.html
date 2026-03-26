@@ -81,6 +81,11 @@
         <option value="canny">Canny Edge</option>
     </select>
 
+    <div id="canny-controls" style="display:none; margin: 0 0 1em 0;">
+        <label for="canny-threshold">Threshold: <span id="canny-threshold-value">15%</span></label><br>
+        <input type="range" id="canny-threshold" min="1" max="50" value="15" style="width: 200px;">
+    </div>
+
     <button id="snapshot">Take snapshot</button>
 
     <canvas></canvas>
