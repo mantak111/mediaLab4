@@ -59,6 +59,15 @@
         video {
             object-fit: cover;
         }
+
+        #live-canvas {
+            display: none;
+            background: #222;
+            margin: 0 0 20px 0;
+            --width: 100%;
+            width: var(--width);
+            height: calc(var(--width) * 0.75);
+        }
     </style>
 
 </head>
@@ -70,6 +79,7 @@
     </h1>
 
     <video playsinline autoplay></video>
+    <canvas id="live-canvas"></canvas>
 
     <label for="filter">Filter: </label>
     <select id="filter">
@@ -88,7 +98,7 @@
 
     <button id="snapshot">Take snapshot</button>
 
-    <canvas></canvas>
+    <canvas id="snapshot-canvas"></canvas>
 
     <p>Draw a frame from the getUserMedia video stream onto the canvas element, then apply CSS filters.</p>
 

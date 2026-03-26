@@ -15,7 +15,7 @@ const FILTERS = {
   grayscale: { type: 'css' },
   invert:    { type: 'css' },
   sepia:     { type: 'css' },
-  canny:     { type: 'canvas', fn: (img) => cannyEdge(img, cannyThreshold) },
+  canny:     { type: 'canvas', fn: cannyEdge },
 };
 
 // --- DOM ---
@@ -24,80 +24,96 @@ const filterSelect     = document.querySelector('select#filter');
 const cannyControls    = document.querySelector('#canny-controls');
 const cannySlider      = document.querySelector('#canny-threshold');
 const cannySliderLabel = document.querySelector('#canny-threshold-value');
-const video  = window.video  = document.querySelector('video');
-const canvas = window.canvas = document.querySelector('canvas');
+const video      = window.video  = document.querySelector('video');
+const canvas     = window.canvas = document.querySelector('#snapshot-canvas');
+const liveCanvas = document.querySelector('#live-canvas');
+canvas.width  = 480;
+canvas.height = 360;
 
-// --- Canny threshold state (0–1, driven by slider) ---
+// Offscreen canvas used to grab video frames (never added to DOM)
+const grabCanvas = document.createElement('canvas');
+const grabCtx    = grabCanvas.getContext('2d', { willReadFrequently: true });
+
+const liveCtx = liveCanvas.getContext('2d');
+
+// --- Canny threshold ---
 let cannyThreshold = 0.15;
-
 cannySlider.oninput = function() {
   cannyThreshold = this.value / 100;
   cannySliderLabel.textContent = this.value + '%';
 };
-canvas.width  = 480;
-canvas.height = 360;
 
-// Offscreen canvas used for canvas-type live preview
-const liveCanvas = document.createElement('canvas');
-liveCanvas.width  = canvas.width;
-liveCanvas.height = canvas.height;
-liveCanvas.style.display = 'none';
-canvas.parentNode.insertBefore(liveCanvas, canvas);
+// --- Live Canny preview ---
+const LIVE_W = 480;
+const LIVE_H = 360;
+let liveActive = false;
 
-let animFrameId = null;
+grabCanvas.width  = LIVE_W;
+grabCanvas.height = LIVE_H;
+liveCanvas.width  = LIVE_W;
+liveCanvas.height = LIVE_H;
+
+function liveCannyLoop() {
+  if (!liveActive) return;
+
+  if (video.videoWidth) {
+    grabCtx.drawImage(video, 0, 0, LIVE_W, LIVE_H);
+    const frame = grabCtx.getImageData(0, 0, LIVE_W, LIVE_H);
+    const result = cannyEdge(frame, cannyThreshold);
+    liveCtx.putImageData(result, 0, 0);
+  }
+
+  setTimeout(liveCannyLoop, 33); // ~30fps target
+}
+
+function startLivePreview() {
+  liveActive = true;
+  liveCanvas.style.display = 'block';
+  liveCannyLoop();
+}
+
+function stopLivePreview() {
+  liveActive = false;
+  liveCanvas.style.display = 'none';
+}
+
+// --- Filter select ---
+filterSelect.onchange = function() {
+  const filter = FILTERS[filterSelect.value];
+  cannyControls.style.display = (filter.type === 'canvas') ? '' : 'none';
+  video.className = (filter.type === 'css') ? filterSelect.value : '';
+  if (filter.type === 'canvas') {
+    // Use height:0 + overflow:hidden instead of display:none
+    // so Firefox keeps decoding video frames
+    video.style.position = 'absolute';
+    video.style.width = '1px';
+    video.style.height = '1px';
+    video.style.opacity = '0';
+    video.style.pointerEvents = 'none';
+    startLivePreview();
+  } else {
+    video.style.position = '';
+    video.style.width = '';
+    video.style.height = '';
+    video.style.opacity = '';
+    video.style.pointerEvents = '';
+    stopLivePreview();
+  }
+};
 
 // --- Snapshot ---
 snapshotButton.onclick = function() {
   const filter = FILTERS[filterSelect.value];
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
   if (filter.type === 'css') {
     canvas.className = filterSelect.value;
   } else {
     canvas.className = '';
-    ctx.putImageData(filter.fn(ctx.getImageData(0, 0, canvas.width, canvas.height)), 0, 0);
+    ctx.putImageData(filter.fn(ctx.getImageData(0, 0, canvas.width, canvas.height), cannyThreshold), 0, 0);
   }
 };
-
-// --- Filter select ---
-filterSelect.onchange = function() {
-  const filter = FILTERS[filterSelect.value];
-
-  if (filter.type === 'canvas') {
-    video.style.display      = 'none';
-    canvas.style.display     = 'none';
-    liveCanvas.style.display = '';
-    cannyControls.style.display = '';
-    startLivePreview(filter.fn);
-  } else {
-    stopLivePreview();
-    liveCanvas.style.display    = 'none';
-    canvas.style.display        = '';
-    video.style.display         = '';
-    cannyControls.style.display = 'none';
-    video.className = filterSelect.value;
-  }
-};
-
-// --- Live canvas preview (used by canvas-type filters) ---
-function startLivePreview(fn) {
-  stopLivePreview();
-  const ctx = liveCanvas.getContext('2d');
-  function draw() {
-    ctx.drawImage(video, 0, 0, liveCanvas.width, liveCanvas.height);
-    ctx.putImageData(fn(ctx.getImageData(0, 0, liveCanvas.width, liveCanvas.height)), 0, 0);
-    animFrameId = requestAnimationFrame(draw);
-  }
-  animFrameId = requestAnimationFrame(draw);
-}
-
-function stopLivePreview() {
-  if (animFrameId !== null) {
-    cancelAnimationFrame(animFrameId);
-    animFrameId = null;
-  }
-}
 
 // --- Canny Edge Detection ---
 function cannyEdge(imageData, threshold = 0.15) {
@@ -111,9 +127,8 @@ function cannyEdge(imageData, threshold = 0.15) {
     gray[i] = 0.299 * src[i * 4] + 0.587 * src[i * 4 + 1] + 0.114 * src[i * 4 + 2];
   }
 
-  // 2. Gaussian blur (5×5, σ≈1.4)
+  // 2. Gaussian blur (5x5)
   const kernel = [2,4,5,4,2, 4,9,12,9,4, 5,12,15,12,5, 4,9,12,9,4, 2,4,5,4,2];
-  const kernelSum = 159;
   const blurred = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -125,7 +140,7 @@ function cannyEdge(imageData, threshold = 0.15) {
           sum += gray[ny * w + nx] * kernel[(ky + 2) * 5 + (kx + 2)];
         }
       }
-      blurred[y * w + x] = sum / kernelSum;
+      blurred[y * w + x] = sum / 159;
     }
   }
 
@@ -157,10 +172,10 @@ function cannyEdge(imageData, threshold = 0.15) {
       const idx = y * w + x;
       const a = ((angle[idx] % 180) + 180) % 180;
       let q, r;
-      if      (a < 22.5  || a >= 157.5) { q = mag[y * w + (x + 1)];         r = mag[y * w + (x - 1)]; }
-      else if (a < 67.5)                 { q = mag[(y+1) * w + (x - 1)];     r = mag[(y-1) * w + (x + 1)]; }
-      else if (a < 112.5)                { q = mag[(y+1) * w + x];            r = mag[(y-1) * w + x]; }
-      else                               { q = mag[(y-1) * w + (x - 1)];     r = mag[(y+1) * w + (x + 1)]; }
+      if      (a < 22.5  || a >= 157.5) { q = mag[y*w+(x+1)];     r = mag[y*w+(x-1)]; }
+      else if (a < 67.5)                 { q = mag[(y+1)*w+(x-1)]; r = mag[(y-1)*w+(x+1)]; }
+      else if (a < 112.5)                { q = mag[(y+1)*w+x];     r = mag[(y-1)*w+x]; }
+      else                               { q = mag[(y-1)*w+(x-1)]; r = mag[(y+1)*w+(x+1)]; }
       nms[idx] = (mag[idx] >= q && mag[idx] >= r) ? mag[idx] : 0;
     }
   }
@@ -177,20 +192,19 @@ function cannyEdge(imageData, threshold = 0.15) {
     else if (nms[i] >= lowThresh)  thresh[i] = WEAK;
   }
 
-  // 6. Hysteresis — keep weak pixels connected to a strong neighbour
+  // 6. Hysteresis
   const out = new Uint8Array(thresh);
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
-      if (thresh[y * w + x] !== WEAK) continue;
+      if (thresh[y*w+x] !== WEAK) continue;
       const hasStrong =
         thresh[(y-1)*w+(x-1)]===STRONG || thresh[(y-1)*w+x]===STRONG || thresh[(y-1)*w+(x+1)]===STRONG ||
         thresh[y*w+(x-1)]===STRONG                                    || thresh[y*w+(x+1)]===STRONG     ||
         thresh[(y+1)*w+(x-1)]===STRONG || thresh[(y+1)*w+x]===STRONG || thresh[(y+1)*w+(x+1)]===STRONG;
-      out[y * w + x] = hasStrong ? STRONG : 0;
+      out[y*w+x] = hasStrong ? STRONG : 0;
     }
   }
 
-  // Write result — white edges on black
   const result = new ImageData(w, h);
   for (let i = 0; i < w * h; i++) {
     result.data[i*4] = result.data[i*4+1] = result.data[i*4+2] = out[i];
